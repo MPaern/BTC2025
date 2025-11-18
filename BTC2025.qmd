@@ -1,0 +1,420 @@
+---
+title: "BTC2025"
+---
+
+## Choose data from all data
+##Code I used for making graphs for the conference in 2025
+
+```{r}
+# libraries used in this project
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(suncalc)
+library(suntools)
+library(lubridate)
+library(readr)
+library(esquisse)
+library(MetBrewer)
+library(purrr)
+library(sp)
+library(sf)
+library(hms)
+library(ggtext)
+
+```
+
+
+```{r}
+# read data in 
+
+all_data <- read_csv("data/cm_all.csv")
+missing <- read_csv("data/Missing_dates.csv")
+depl_time <- read_csv("data/deployment_times.csv")
+
+```
+
+
+```{r}
+# choose 17 sites
+#coastal sites
+
+cm_data <- all_data[all_data$Site %in% c("CM-02", "CM-39", "CM-20", "CM-19", "CM-18", "CM-49", "CM-26", "CM-22", "CM-28", "CM-35", "CM-34", "CM-31", "CM-45", "CM-50", "CM-12", "CM-11", "CM-13"), ]
+
+order_N_to_S <- rev(c("CM-02", "CM-39", "CM-20", "CM-19", "CM-18", "CM-49", "CM-26", "CM-22", "CM-28", "CM-35", "CM-34", "CM-31", "CM-45", "CM-50", "CM-12", "CM-11", "CM-13"))
+
+# reorganize
+cm_data$FOLDER <- NULL
+
+# choose PIPNAT
+
+cm_data <- cm_data[cm_data$autoid %in% c("PIPNAT"), ]
+
+# add median dates
+
+ggplot(cm_data %>%
+         group_by(DATE.12) %>%
+         summarise(n = n()),
+       aes(x = DATE.12, y = n)) + 
+  geom_point() +
+  scale_y_continuous(breaks = seq(0, 9, 2)) +
+  labs(x = "Date") +
+  geom_smooth(method="loess", col="blue", fill="lightblue",
+              se=TRUE) + 
+  theme_minimal()
+
+# not sure if correct model
+
+date_counts <- cm_data %>%
+  group_by(DATE.12) %>%
+  summarise(n = n())
+
+ggplot(date_counts, aes(x = DATE.12, y = n)) + 
+  geom_point() +  
+  geom_smooth(color = "red", method = "loess") +
+  scale_y_continuous(breaks = seq(0, 0, 4)) +
+  labs(x = "Date", y = "Count", title = "Date-wise Count with Smoothed Trend")
+
+median(cm_data$DATE.12, na.rm = FALSE)
+
+median_dates <- cm_data %>%
+  group_by(Site) %>%
+  summarise(median = median(DATE.12, na.rm = TRUE))
+
+#plot
+
+
+ggplot(cm_data) + 
+  geom_bin2d(aes(x = DATE.12, y = factor(Site, order_N_to_S)), bins = 100) +  
+  scale_fill_viridis_c() +  
+  xlab("Month") + ylab("Site") +
+  ggtitle("Pnat activity") + 
+  theme_minimal() +
+  geom_point(data= median_dates, aes(x = median, y = Site), color="red", shape =16)
+  
+
+#pnat activity over selected sites, but prettier 
+
+ggplot(cm_data %>% 
+         droplevels(), aes(x= DATE.12, color = taxa)) + 
+  stat_count( geom = "point", size= 4, alpha = 0.90, color = "#3FA750") +
+    ylab("Bat passes per night") + xlab("Night in season") +
+   ggtitle("Trollflaggermus") +
+    theme_minimal(base_size = 20)
+
+# now by site
+
+cm_summary <- cm_data %>%
+  count(DATE.12, Site)
+
+ggplot(cm_summary) + 
+  geom_point(aes(x = DATE.12, y = Site, size = n), 
+             color = "chartreuse4", alpha = 0.5) +
+    xlab("Date in season") + ylab(" ") +
+  ggtitle("Recording activity") + 
+  theme(panel.grid.major = element_blank(), 
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(), 
+        text = element_text(size = 25),
+        axis.line = element_line(colour = "black"))
+
+# add times when detectors were active, but nothing was recorded, remove missing dates
+
+#first some cleaning
+
+depl_time$`date deployed` <- as.Date(depl_time$`date deployed`)
+
+depl_time$`date retrieved` <- as.Date(depl_time$`date retrieved`)-1
+
+depl_time$...1 <- NULL
+depl_time$type <- NULL
+depl_time$`distance from water` <- NULL
+depl_time$`days deployed` <- NULL
+depl_time <- depl_time[depl_time$Location %in% c("CM-02", "CM-39", "CM-20", "CM-19", "CM-18", "CM-49", "CM-26", "CM-22", "CM-28", "CM-35", "CM-34", "CM-31", "CM-45", "CM-50", "CM-12", "CM-11", "CM-13"), ]
+colnames(depl_time)[1] <- "Site"
+
+missing$ExpectedDate <- as.Date(missing$ExpectedDate, format = "%m/%d/%Y")
+
+missing$Comments <- NULL
+missing <- na.omit(missing)
+
+missing <- missing[!(missing$`Battery status` %in% "OK" & missing$`SD card status` %in% "OK"),]
+
+# generate all dates for sites
+
+all_dates <- depl_time %>%
+  rowwise() %>%
+  mutate(DATE.12 = list(seq.Date(from = `date deployed`, to = `date retrieved`, by = "day"))) %>%
+  unnest(DATE.12) %>%
+  select(Site, DATE.12)
+
+# merge with cm_summary
+
+cm_summary <- cm_summary[, c(2,1,3)]
+
+full_data <- all_dates %>%
+  left_join(cm_summary, by = c("Site", "DATE.12")) %>%
+  mutate(n = replace_na(n, 0))  
+
+# delete missing dates
+
+missing[, "missing"] = NA
+missing$`Battery status` <- NULL
+missing$`SD card status` <- NULL
+colnames(missing)[2] <- "DATE.12"
+missing$missing = "yes"
+missing <- missing[missing$Site %in% c("CM-02", "CM-39", "CM-20", "CM-19", "CM-18", "CM-49", "CM-26", "CM-22", "CM-28", "CM-35", "CM-34", "CM-31", "CM-45", "CM-50", "CM-12", "CM-11", "CM-13"), ]
+
+head(full_data)
+
+full_data_final <- full_data %>% 
+  left_join(missing, by = c("Site", "DATE.12"))
+
+full_data_final <- full_data_final[!(full_data_final$missing %in% "yes"),]
+
+full_data_final$missing <- NULL
+
+full_data_final$Site <- factor(x = full_data_final$Site, 
+                      levels = rev(c("CM-02", "CM-39", "CM-20", "CM-19", "CM-18", "CM-49", "CM-26", "CM-22", "CM-28", "CM-35", "CM-34", "CM-31", "CM-45", "CM-50", "CM-12", "CM-11", "CM-13")))
+
+colnames(date_counts)[2] <- "nmbr"
+
+# plot result
+
+
+
+plot1 <- ggplot(full_data_final, aes(x = DATE.12, y = Site)) + 
+  geom_point(aes(size = n, color = factor(n == 0)), alpha = 0.5) + 
+  scale_size_area(max_size = 15) + 
+  scale_color_manual(values = c("TRUE" = "gray", "FALSE" = "chartreuse4")) + 
+  labs(title = "Number of *Pipistrellus nathusii* recordings from selected sites", x = "Date in season", y = "Site") + 
+  theme(panel.grid.major = element_blank(), 
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank(), 
+        text = element_text(size = 23),
+        axis.line = element_line(colour = "black")) +
+  guides(color = guide_legend(title = "Number of recordings")) + 
+  theme(title = ggtext::element_markdown())
+
+
+ggsave("plot1_v2.png", plot1, path = "/Users/Maris/Desktop", width = 30, height = 20, dpi = 300, units = "cm")
+
+# plot nr 2 for median date
+# 
+# ggplot(cm_data %>%
+#          group_by(DATE.12) %>%
+#          summarise(n = n()),
+#        aes(x = DATE.12, y = n)) + 
+#   geom_point() +
+#   scale_y_continuous(breaks = seq(0, 9, 2)) +
+#   labs(x = "Date") +
+#   geom_smooth(method="loess", col="blue", fill="lightblue",
+#               se=TRUE, span = 0.65) + 
+#   theme_minimal()
+# 
+# ggplot(date_counts, aes(x = DATE.12, y = nmbr)) +
+#   geom_point() +  # Raw data points
+#   stat_smooth(method = "loess", col = "blue", fill = "lightblue", 
+#               se = TRUE, span = 0.65, level = 0.95) +  # Adds confidence interval
+#   scale_y_continuous(limits = c(0, NA)) +  # Ensures ymin is at least 0
+#   labs(x = "Date", y = "Occurrences", title = "LOESS with Adjusted Confidence Intervals") +
+#   theme_minimal()
+
+
+# loess(nmbr~as.numeric(DATE.12),date_counts)
+# 
+# loessMod10 <- loess(nmbr ~ as.numeric(DATE.12), data=date_counts, span=0.10) # 10% smoothing span
+# loessMod25 <- loess(nmbr ~ as.numeric(DATE.12), data=date_counts, span=0.25) # 25% smoothing span
+# loessMod50 <- loess(nmbr ~ as.numeric(DATE.12), data=date_counts, span=0.50) # 50% smoothing span
+# loessMod40 <- loess(nmbr ~ as.numeric(DATE.12), data=date_counts, span=0.40) # 40% smoothing span
+
+# smoothed10 <- predict(loessMod10) 
+# smoothed25 <- predict(loessMod25) 
+# smoothed50 <- predict(loessMod50) 
+# smoothed40 <- predict(loessMod40)
+
+# smoothed75 <- predict(loessMod75)
+
+# plot(date_counts$nmbr, x=date_counts$DATE.12, type="l", main="Loess Smoothing and Prediction", xlab="Date", ylab="Nr of recordings") + 
+# # lines(smoothed10, x=date_counts$DATE.12, col="red") + 
+# # lines(smoothed25, x=date_counts$DATE.12, col="green") + 
+# # lines(smoothed50, x=date_counts$DATE.12, col="blue") +
+# lines(smoothed50, x=date_counts$DATE.12, col="violet")
+
+# ggplot(date_counts, aes(x = DATE.12, y = nmbr)) + 
+#   geom_point() +  # Scatter plot of occurrences
+#   geom_line(aes(y = smoothed50), color = "blue") +  # Add smoothed trendline
+#   scale_y_continuous(breaks = seq(0, 9, 2)) +
+#   labs(x = "Date", y = "Occurrences") +
+#   theme_minimal()
+
+
+# Fit LOESS model with span=0.50
+loessMod65 <- loess(nmbr ~ as.numeric(DATE.12), data = date_counts, span = 0.65)
+smoothed65 <- predict(loessMod65)
+# Get predicted values and standard errors
+pred <- predict(loessMod65, se = TRUE)
+
+# Compute confidence intervals, ensuring lower bound is at least 0
+date_counts$smoothed65 <- pmax(pred$fit, 0)
+date_counts$upper <- pmax(pred$fit + 1.96 * pred$se.fit, 0)
+date_counts$lower <- pmax(pred$fit - 1.96 * pred$se.fit, 0)  # Prevents negative values
+# 
+# ggplot(date_counts, aes(x = DATE.12, y = nmbr)) +
+#   geom_point(aes(color = "Data Points")) +  # Add legend for points
+#   geom_line(aes(y = smoothed65, color = "LOESS Trend")) +  # Add legend for LOESS line
+#   geom_ribbon(aes(ymin = lower, ymax = upper, fill = "Confidence Interval"), alpha = 0.2) +  # Add legend for confidence band
+#   scale_color_manual(values = c("Data Points" = "black", "LOESS Trend" = "blue")) +  # Define custom colors
+#   scale_fill_manual(values = c("Confidence Interval" = "lightblue")) +  # Define fill color
+#   labs(x = "Date", y = "Occurrences", title = "LOESS Fit with Confidence Intervals",
+#        color = "Legend", fill = "Legend") +  # Label the legend
+#   theme_minimal() 
+  
+# Compute the median date
+median_date <- median(cm_data$DATE.12, na.rm = FALSE)
+mean_date <- mean(cm_data$DATE.12)
+
+# Create the plot with the median date line
+plot2 <- ggplot(date_counts, aes(x = DATE.12, y = nmbr)) +
+  geom_point(aes(color = "Recordings by day")) +  # Data points
+  geom_line(aes(y = smoothed65, color = "LOESS Trend")) +  # LOESS trend line
+  geom_vline(xintercept = median_date, linetype = "dashed", color = "darkblue", size = 1) +  # Add median date line
+  scale_color_manual(name = "", values = c("Recordings by day" = "black", "LOESS Trend" = "blue")) +  # Color scale
+  labs(x = "Date", y = "Recordings by day", title = "Total recordings of *Pipistrellus nathusii* in selected sites",
+       color = "Legend", fill = "Legend") +  # Add legends
+  theme_minimal() + 
+  theme(
+    panel.background = element_rect(fill = "white", color = "white"), 
+    plot.background = element_rect(fill = "white", color = "white"),
+    text = element_text(size = 25),) + 
+  theme(title = ggtext::element_markdown())
+
+ggsave("plot2.png", plot2, path = "/Users/Maris/Desktop", width = 30, height = 20, dpi = 300, units = "cm")
+
+
+```
+
+```{r}
+#do it with all data for fun
+
+all_data_pnat <- all_data[all_data$autoid %in% c("PIPNAT"), ]
+
+coord <- read.csv("data/locations.csv")
+
+coord_list <- coord |> 
+  arrange(desc(Y)) |> 
+  pull(Name)
+
+coord_list <- rev(coord_list)
+
+ggplot(all_data_pnat  |> 
+         group_by(DATE.12) |> 
+         summarise(n = n()),
+       aes(x = DATE.12, y = n)) + 
+  geom_point() +
+  scale_y_continuous(breaks = seq(0, 9, 2)) +
+  labs(x = "Date") + 
+  geom_smooth(method="loess", col="blue", fill="lightblue", se=TRUE) + 
+theme_minimal()
+
+
+
+median(all_data_pnat$DATE.12, na.rm = FALSE)
+
+
+median_dates_all <- all_data_pnat  |> 
+  group_by(Site) |> 
+  summarise(median = median(DATE.12, na.rm = TRUE))
+
+ggplot(all_data_pnat) + 
+  geom_bin2d(aes(x = DATE.12, y = factor(Site, coord_list)), bins = 100) +  # Adjust bins for detail
+  scale_fill_viridis_c() +  # Better color scale for density
+  xlab("Month") + ylab("Site") +
+  ggtitle("Pnat activity") + 
+  theme_minimal() +
+  geom_point(data= median_dates_all, aes(x = median, y = Site), color="red", shape =16)
+
+
+
+```
+```{r}
+# all but for NNOC?
+
+
+testdf <- all_data[all_data$autoid %in% c("NYCNOC"), ]
+
+
+ggplot(testdf  |> 
+         group_by(DATE.12) |> 
+         summarise(n = n()),
+       aes(x = DATE.12, y = n)) + 
+  geom_point() +
+  scale_y_continuous(breaks = seq(0, 9, 2)) +
+  labs(x = "Date")
+
+
+median(testdf$DATE.12, na.rm = FALSE)
+
+
+median_test <- testdf  |> 
+  group_by(Site) |> 
+  summarise(median = median(DATE.12, na.rm = TRUE))
+
+ggplot(testdf) + 
+  geom_bin2d(aes(x = DATE.12, y = factor(Site, coord_list)), bins = 100) +  # Adjust bins for detail
+  scale_fill_viridis_c() +  # Better color scale for density
+  xlab("Month") + ylab("Site") +
+  ggtitle("Nnoc activity") + 
+  theme_minimal() +
+  geom_point(data= median_test, aes(x = median, y = Site), color="red", shape =16)
+
+
+```
+
+
+```{r}
+
+#coast vs lake?  
+
+# add bat activity measure per hour (bat activity minutes) or maybe per night? 
+
+# bat_data <- cm_data  |> 
+#   mutate(date = floor_date(DATETIME, unit = "hour"))  |> 
+#   group_by(date)  |> 
+#   summarise(
+#     Activity = n_distinct(minute(DATETIME))
+#   )
+
+# median dates of activity
+
+# ggplot(cm_data) + 
+#   geom_bin2d(aes(x = DATE.12, bins = 100) +  # Adjust bins for detail
+#   scale_fill_viridis_c() +  # Better color scale for density
+#   xlab("Month") + ylab("Site") +
+#   ggtitle("Pnat activity") + 
+#   theme_minimal()
+  
+# ggplot(count(cm_data$DATE.12), aes(x = cm_data$DATE.12, y = n)) + 
+#   geom_point() +
+#   scale_y_continuous( breaks = seq(0,9,2)) +
+#   labs(x = "Date")
+# 
+# 
+# median(cm_data$DATE.12, na.rm = FALSE)
+# 
+# # now median date for every site and then put it on a plot and see if sites in N and S are different
+# 
+# median_dates <- ddply(cm_data, .(Site), summarize, median=median(DATE.12))
+# 
+# # doesn't seem to be correlated, check with a statistical model
+# # maybe this could be used to predict when to take the detectors down
+# colnames(cm_data)
+
+```
+
+```{r}
+# add dates the detector was working and add missing dates
+
+# add coordinates to data
+```
+
